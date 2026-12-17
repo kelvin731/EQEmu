@@ -152,6 +152,56 @@ namespace LoginserverWebserver {
 			}
 		);
 
+		// issues a short-lived single-use login ticket in exchange for valid credentials
+		// the client then logs in with username + "tok:<ticket>" as the password
+		api.Post(
+			"/v1/account/credentials/token", [](const httplib::Request &request, httplib::Response &res) {
+				if (!LoginserverWebserver::TokenManager::AuthCanWrite(request, res)) {
+					return;
+				}
+
+				Json::Value req      = LoginserverWebserver::ParseRequestBody(request);
+				std::string username = req.get("username", "").asString();
+				std::string password = req.get("password", "").asString();
+
+				Json::Value response;
+				if (!server.options.IsTokenLoginAllowed()) {
+					res.status = HTTP_RESPONSE_BAD_REQUEST;
+					response["error"] = "Token login is disabled";
+					LoginserverWebserver::SendResponse(response, res);
+					return;
+				}
+
+				if (username.empty() || password.empty()) {
+					res.status = HTTP_RESPONSE_BAD_REQUEST;
+					response["error"] = "Username or password not set";
+					LoginserverWebserver::SendResponse(response, res);
+					return;
+				}
+
+				// optional lifetime override, clamped to 5..600 seconds
+				int ttl = std::clamp(req.get("ttl_seconds", AccountManagement::TICKET_TTL_SECONDS).asInt(), 5, 600);
+
+				LoginAccountContext c;
+				c.username = username;
+				c.password = password;
+
+				std::string token = AccountManagement::CreateLoginTicket(c, request.remote_addr, ttl);
+				if (token.empty()) {
+					res.status = HTTP_RESPONSE_BAD_REQUEST;
+					response["error"] = "Credentials invalid!";
+				}
+				else {
+					response["message"]               = "Ticket issued";
+					response["data"]["token"]         = token;
+					response["data"]["password"]      = std::string(AccountManagement::TICKET_PASSWORD_PREFIX) + token;
+					response["data"]["expires_in"]    = ttl;
+				}
+
+				LoginserverWebserver::SendResponse(response, res);
+			}
+		);
+
 		api.Post(
 			"/v1/account/credentials/validate/local", [](const httplib::Request &request, httplib::Response &res) {
 				if (!LoginserverWebserver::TokenManager::AuthCanRead(request, res)) {

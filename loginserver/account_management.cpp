@@ -427,3 +427,99 @@ bool AccountManagement::CreateLoginserverWorldAdminAccount(
 
 	return false;
 }
+
+// ---- one-time login tickets (token login) ----------------------------------
+
+#include "common/strings.h"
+#include <random>
+
+static std::string GenerateTicketId()
+{
+	static const char hex[] = "0123456789abcdef";
+	std::random_device rd; // OS entropy source
+	std::string        id;
+	id.reserve(32);
+	for (int i = 0; i < 32; i++) {
+		id += hex[rd() & 0xF];
+	}
+	return id;
+}
+
+std::string AccountManagement::CreateLoginTicket(LoginAccountContext c, const std::string &ip_address, int ttl_seconds)
+{
+	const uint64 account_id = CheckLoginserverUserCredentials(c);
+	if (account_id == 0) {
+		return "";
+	}
+
+	// housekeeping: drop expired tickets
+	database.QueryDatabase("DELETE FROM login_tickets WHERE expires < NOW()");
+
+	const std::string token = GenerateTicketId();
+	auto              r     = database.QueryDatabase(
+		fmt::format(
+			"INSERT INTO login_tickets (id, login_server, username, account_id, ip_address, expires) "
+			"VALUES ('{}', '{}', '{}', {}, '{}', DATE_ADD(NOW(), INTERVAL {} SECOND))",
+			token,
+			Strings::Escape(c.source_loginserver),
+			Strings::Escape(c.username),
+			account_id,
+			Strings::Escape(ip_address),
+			ttl_seconds
+		)
+	);
+
+	if (!r.Success()) {
+		LogError("Failed to create login ticket for [{}]", c.username);
+		return "";
+	}
+
+	return token;
+}
+
+uint64 AccountManagement::RedeemLoginTicket(
+	const std::string &username,
+	const std::string &token,
+	std::string &account_name,
+	std::string &source_loginserver
+)
+{
+	// tokens are generated hex only, reject anything else before touching the database
+	if (token.size() != 32 || token.find_first_not_of("0123456789abcdef") != std::string::npos) {
+		return 0;
+	}
+
+	// username may arrive as "loginserver:name"
+	std::string user = username;
+	auto        pos  = user.find(':');
+	if (pos != std::string::npos) {
+		user = user.substr(pos + 1);
+	}
+
+	auto r = database.QueryDatabase(
+		fmt::format(
+			"SELECT account_id, login_server, username FROM login_tickets "
+			"WHERE id = '{}' AND username = '{}' AND expires > NOW() LIMIT 1",
+			token,
+			Strings::Escape(user)
+		)
+	);
+
+	if (!r.Success() || r.RowCount() != 1) {
+		return 0;
+	}
+
+	auto row = r.begin();
+
+	const uint64 account_id = Strings::ToUnsignedBigInt(row[0]);
+	source_loginserver      = row[1];
+	account_name            = row[2];
+
+	// single use: only the request that actually deletes the row wins
+	auto d = database.QueryDatabase(fmt::format("DELETE FROM login_tickets WHERE id = '{}'", token));
+	if (!d.Success() || d.RowsAffected() != 1) {
+		return 0;
+	}
+
+	return account_id;
+}

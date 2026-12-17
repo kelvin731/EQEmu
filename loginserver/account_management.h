@@ -35,6 +35,19 @@ public:
 	static bool UpdateLoginserverWorldAdminAccountPasswordByName(LoginAccountContext c);
 	static uint64 HealthCheckUserLogin();
 
+	// one-time login tickets (token login)
+	static constexpr const char *TICKET_PASSWORD_PREFIX = "tok:";
+	static constexpr int         TICKET_TTL_SECONDS     = 60;
+	// validates credentials and issues a single-use ticket, returns empty string on failure
+	static std::string CreateLoginTicket(LoginAccountContext c, const std::string &ip_address, int ttl_seconds = TICKET_TTL_SECONDS);
+	// consumes a ticket, returns account id (0 on failure) and fills account_name/source_loginserver
+	static uint64 RedeemLoginTicket(
+		const std::string &username,
+		const std::string &token,
+		std::string &account_name,
+		std::string &source_loginserver
+	);
+
 	static bool CreateLoginserverWorldAdminAccount(
 		const std::string &username,
 		const std::string &password,

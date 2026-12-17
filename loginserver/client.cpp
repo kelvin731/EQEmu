@@ -217,6 +217,39 @@ void Client::HandleLogin(const char *data, unsigned int size)
 		db_loginserver
 	);
 
+	// one-time ticket login: password is "tok:<ticket>" (see /v1/account/credentials/token)
+	if (server.options.IsTokenLoginAllowed() &&
+		cred.rfind(AccountManagement::TICKET_PASSWORD_PREFIX, 0) == 0) {
+		std::string t_account_name;
+		std::string t_loginserver;
+		auto        t_account_id = AccountManagement::RedeemLoginTicket(
+			user,
+			cred.substr(strlen(AccountManagement::TICKET_PASSWORD_PREFIX)),
+			t_account_name,
+			t_loginserver
+		);
+
+		if (t_account_id > 0) {
+			auto accounts = LoginAccountsRepository::GetWhere(
+				database,
+				fmt::format(
+					"id = {} AND source_loginserver = '{}'",
+					t_account_id,
+					Strings::Escape(t_loginserver)
+				)
+			);
+			if (!accounts.empty()) {
+				LogInfo("Successful ticket login [{}] login [{}]", t_account_name, t_loginserver);
+				DoSuccessfulLogin(accounts[0]);
+				return;
+			}
+		}
+
+		LogInfo("Failed ticket login [{}]", user);
+		SendFailedLogin();
+		return;
+	}
+
 	ParseAccountString(user, user, db_loginserver);
 
 	LoginAccountContext c = {};
