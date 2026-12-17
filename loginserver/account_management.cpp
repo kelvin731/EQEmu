@@ -433,18 +433,51 @@ bool AccountManagement::CreateLoginserverWorldAdminAccount(
 #include "common/strings.h"
 #include <random>
 
-static constexpr size_t TICKET_LENGTH = 16; // 64 bits, short enough to type by hand
+static constexpr size_t TICKET_LENGTH = 32; // 128-bit hex token
 
-static std::string GenerateTicketId()
+static std::string GenerateRandomHex(size_t hex_length)
 {
 	static const char hex[] = "0123456789abcdef";
 	std::random_device rd; // OS entropy source
-	std::string        id;
-	id.reserve(TICKET_LENGTH);
-	for (int i = 0; i < static_cast<int>(TICKET_LENGTH); i++) {
-		id += hex[rd() & 0xF];
+	std::string        out;
+	out.reserve(hex_length);
+	for (size_t i = 0; i < hex_length; i++) {
+		out += hex[rd() & 0xF];
 	}
-	return id;
+	return out;
+}
+
+static std::string InsertLoginTicket(
+	uint64 account_id,
+	const std::string &username,
+	const std::string &source_loginserver,
+	const std::string &ip_address,
+	int ttl_seconds
+)
+{
+	// housekeeping: drop expired tickets
+	database.QueryDatabase("DELETE FROM login_tickets WHERE expires < NOW()");
+
+	const std::string token = GenerateRandomHex(TICKET_LENGTH);
+	auto              r     = database.QueryDatabase(
+		fmt::format(
+			"INSERT INTO login_tickets (id, login_server, username, account_id, ip_address, expires) "
+			"VALUES ('{}', '{}', '{}', {}, '{}', DATE_ADD(NOW(), INTERVAL {} SECOND))",
+			token,
+			Strings::Escape(source_loginserver),
+			Strings::Escape(username),
+			account_id,
+			Strings::Escape(ip_address),
+			ttl_seconds
+		)
+	);
+
+	if (!r.Success()) {
+		LogError("Failed to create login ticket for [{}]", username);
+		return "";
+	}
+
+	return token;
 }
 
 std::string AccountManagement::CreateLoginTicket(LoginAccountContext c, const std::string &ip_address, int ttl_seconds)
@@ -454,29 +487,50 @@ std::string AccountManagement::CreateLoginTicket(LoginAccountContext c, const st
 		return "";
 	}
 
-	// housekeeping: drop expired tickets
-	database.QueryDatabase("DELETE FROM login_tickets WHERE expires < NOW()");
+	return InsertLoginTicket(account_id, c.username, c.source_loginserver, ip_address, ttl_seconds);
+}
 
-	const std::string token = GenerateTicketId();
-	auto              r     = database.QueryDatabase(
-		fmt::format(
-			"INSERT INTO login_tickets (id, login_server, username, account_id, ip_address, expires) "
-			"VALUES ('{}', '{}', '{}', {}, '{}', DATE_ADD(NOW(), INTERVAL {} SECOND))",
-			token,
-			Strings::Escape(c.source_loginserver),
-			Strings::Escape(c.username),
-			account_id,
-			Strings::Escape(ip_address),
-			ttl_seconds
-		)
-	);
+AccountManagement::LoginTicketResult AccountManagement::IssueLoginTicketForUsername(
+	const std::string &username,
+	const std::string &ip_address,
+	bool auto_create,
+	int ttl_seconds
+)
+{
+	LoginTicketResult result{};
 
-	if (!r.Success()) {
-		LogError("Failed to create login ticket for [{}]", c.username);
-		return "";
+	LoginAccountContext c;
+	c.username           = username;
+	c.source_loginserver = "local";
+
+	auto a = LoginAccountsRepository::GetAccountFromContext(database, c);
+	if (a.id == 0) {
+		if (!auto_create) {
+			result.error = "Account not found";
+			return result;
+		}
+
+		// create account with a random 256-bit password (never intended for password login)
+		c.password = GenerateRandomHex(64);
+		a          = LoginAccountsRepository::CreateAccountFromContext(database, c);
+		if (a.id == 0) {
+			LogError("Failed to auto-create local login account for user [{}]", username);
+			result.error = "Failed to create account";
+			return result;
+		}
+
+		LogInfo("Auto-created local login account [{}] id [{}] for ticket issue", a.account_name, a.id);
 	}
 
-	return token;
+	std::string token = InsertLoginTicket(a.id, a.account_name, a.source_loginserver, ip_address, ttl_seconds);
+	if (token.empty()) {
+		result.error = "Failed to create login ticket";
+		return result;
+	}
+
+	result.account_id = a.id;
+	result.token      = token;
+	return result;
 }
 
 uint64 AccountManagement::RedeemLoginTicket(

@@ -36,10 +36,22 @@ public:
 	static uint64 HealthCheckUserLogin();
 
 	// one-time login tickets (token login)
+	struct LoginTicketResult {
+		uint64      account_id = 0;
+		std::string token;
+		std::string error;
+	};
 	static constexpr const char *TICKET_PASSWORD_PREFIX = "tok:";
 	static constexpr int         TICKET_TTL_SECONDS     = 60;
 	// validates credentials and issues a single-use ticket, returns empty string on failure
 	static std::string CreateLoginTicket(LoginAccountContext c, const std::string &ip_address, int ttl_seconds = TICKET_TTL_SECONDS);
+	// trusted internal issuance by username (e.g. behind OIDC/Authelia bridge), optionally auto-creating the account
+	static LoginTicketResult IssueLoginTicketForUsername(
+		const std::string &username,
+		const std::string &ip_address,
+		bool auto_create = false,
+		int ttl_seconds = TICKET_TTL_SECONDS
+	);
 	// consumes a ticket, returns account id (0 on failure) and fills account_name/source_loginserver
 	static uint64 RedeemLoginTicket(
 		const std::string &username,

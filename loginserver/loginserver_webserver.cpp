@@ -152,6 +152,55 @@ namespace LoginserverWebserver {
 			}
 		);
 
+		// trusted internal ticket issuance by username (e.g. behind OIDC/Authelia bridge)
+		api.Post(
+			"/v1/account/ticket/issue", [](const httplib::Request &request, httplib::Response &res) {
+				if (!LoginserverWebserver::TokenManager::AuthCanWrite(request, res)) {
+					return;
+				}
+
+				Json::Value response;
+				if (!server.options.IsTokenLoginAllowed()) {
+					res.status        = HTTP_RESPONSE_BAD_REQUEST;
+					response["error"] = "Token login is disabled";
+					LoginserverWebserver::SendResponse(response, res);
+					return;
+				}
+
+				Json::Value req      = LoginserverWebserver::ParseRequestBody(request);
+				std::string username = req.get("username", "").asString();
+				if (username.empty()) {
+					res.status        = HTTP_RESPONSE_BAD_REQUEST;
+					response["error"] = "Username not set";
+					LoginserverWebserver::SendResponse(response, res);
+					return;
+				}
+
+				std::string client_ip = req.get("client_ip", "").asString();
+				if (client_ip.empty()) {
+					client_ip = request.remote_addr;
+				}
+
+				bool auto_create = req.get("auto_create", false).asBool();
+				int  ttl         = std::clamp(req.get("ttl_seconds", AccountManagement::TICKET_TTL_SECONDS).asInt(), 5, 600);
+
+				auto result = AccountManagement::IssueLoginTicketForUsername(username, client_ip, auto_create, ttl);
+				if (result.token.empty()) {
+					res.status        = (result.error == "Account not found") ? 404 : HTTP_RESPONSE_BAD_REQUEST;
+					response["error"] = result.error;
+				}
+				else {
+					response["message"]            = "Ticket issued";
+					response["data"]["account_id"] = static_cast<Json::UInt64>(result.account_id);
+					response["data"]["token"]      = result.token;
+					response["data"]["ticket"]     = std::string(AccountManagement::TICKET_PASSWORD_PREFIX) + result.token;
+					response["data"]["expires_in"] = ttl;
+				}
+
+				LoginserverWebserver::SendResponse(response, res);
+			}
+		);
+
 		// issues a short-lived single-use login ticket in exchange for valid credentials
 		// the client then logs in with username + "tok:<ticket>" as the password
 		api.Post(
