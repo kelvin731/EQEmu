@@ -433,13 +433,15 @@ bool AccountManagement::CreateLoginserverWorldAdminAccount(
 #include "common/strings.h"
 #include <random>
 
+static constexpr size_t TICKET_LENGTH = 16; // 64 bits, short enough to type by hand
+
 static std::string GenerateTicketId()
 {
 	static const char hex[] = "0123456789abcdef";
 	std::random_device rd; // OS entropy source
 	std::string        id;
-	id.reserve(32);
-	for (int i = 0; i < 32; i++) {
+	id.reserve(TICKET_LENGTH);
+	for (int i = 0; i < static_cast<int>(TICKET_LENGTH); i++) {
 		id += hex[rd() & 0xF];
 	}
 	return id;
@@ -485,7 +487,7 @@ uint64 AccountManagement::RedeemLoginTicket(
 )
 {
 	// tokens are generated hex only, reject anything else before touching the database
-	if (token.size() != 32 || token.find_first_not_of("0123456789abcdef") != std::string::npos) {
+	if (token.size() != TICKET_LENGTH || token.find_first_not_of("0123456789abcdef") != std::string::npos) {
 		return 0;
 	}
 
@@ -499,9 +501,9 @@ uint64 AccountManagement::RedeemLoginTicket(
 	auto r = database.QueryDatabase(
 		fmt::format(
 			"SELECT account_id, login_server, username FROM login_tickets "
-			"WHERE id = '{}' AND username = '{}' AND expires > NOW() LIMIT 1",
+			"WHERE id = '{}'{} AND expires > NOW() LIMIT 1",
 			token,
-			Strings::Escape(user)
+			user.empty() ? std::string() : fmt::format(" AND username = '{}'", Strings::Escape(user))
 		)
 	);
 

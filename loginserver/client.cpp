@@ -188,6 +188,22 @@ void Client::HandleLogin(const char *data, unsigned int size)
 	if (token_login) {
 		if (server.options.IsTokenLoginAllowed()) {
 			cred          = (&outbuffer[2 + user.length()]);
+			LogInfo("Token login packet received, token length [{}]", cred.length());
+			std::string t_account_name;
+			std::string t_loginserver;
+			std::string t_token = cred.rfind(AccountManagement::TICKET_PASSWORD_PREFIX, 0) == 0 ? cred.substr(strlen(AccountManagement::TICKET_PASSWORD_PREFIX)) : cred;
+			auto        t_account_id = AccountManagement::RedeemLoginTicket("", t_token, t_account_name, t_loginserver);
+			if (t_account_id > 0) {
+				auto accounts = LoginAccountsRepository::GetWhere(
+					database,
+					fmt::format("id = {} AND source_loginserver = '{}'", t_account_id, Strings::Escape(t_loginserver))
+				);
+				if (!accounts.empty()) {
+					LogInfo("Successful ticket (packet) login [{}] login [{}]", t_account_name, t_loginserver);
+					DoSuccessfulLogin(accounts[0]);
+					return;
+				}
+			}
 			// todo: implement token login
 			// SELECT login_server, username, account_id FROM login_tickets WHERE expires > NOW() AND id='{}' AND ip_address='{}' LIMIT 1
 //			login_success ? DoSuccessfulLogin(user, db_account_id, db_loginserver) : SendFailedLogin();
