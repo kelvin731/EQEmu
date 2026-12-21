@@ -516,6 +516,16 @@ public:
 	bool AutoAttackEnabled() const { return auto_attack; }
 	bool AutoFireEnabled() const { return auto_fire; }
 
+	bool CanUseAutoSkill(EQ::skills::SkillType skill) const;
+	bool SetAutoSkill(EQ::skills::SkillType skill);
+	void ClearAutoSkill();
+	void ClearAutoSkill(EQ::skills::SkillType skill);
+	EQ::skills::SkillType GetAutoSkill() const { return m_auto_skill; }
+	bool GetAutoTigerClaw() const { return m_auto_tiger_claw; }
+	void LoadAutoSkill();
+	void SaveAutoSkill();
+	void ProcessAutoSkill(Mob *target);
+
 	bool ChangeFirstName(const std::string in_firstname,const std::string gmname);
 	bool ChangeFirstName(const std::string in_firstname);
 
@@ -2068,6 +2078,9 @@ private:
 	bool m_is_manual_afk = false;
 	bool auto_attack;
 	bool auto_fire;
+	EQ::skills::SkillType m_auto_skill = EQ::skills::SkillCount;
+	bool m_auto_tiger_claw = false;
+	Timer m_autoskill_timer;
 	bool runmode;
 	uint8 gmspeed;
 	bool gminvul;

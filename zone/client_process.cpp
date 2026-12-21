@@ -492,6 +492,10 @@ bool Client::Process() {
 			}
 		}
 
+		if (auto_attack && may_use_attacks && GetTarget() != nullptr) {
+			ProcessAutoSkill(GetTarget());
+		}
+
 		if (viral_timer.Check() && !dead) {
 			VirusEffectProcess();
 		}

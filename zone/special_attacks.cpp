@@ -621,6 +621,103 @@ void Client::OPCombatAbility(const CombatAbility_Struct *ca_atk)
 	}
 }
 
+void Client::ProcessAutoSkill(Mob *target)
+{
+	if (!RuleB(Combat, EnableAutoSkill)) {
+		return;
+	}
+
+	if (m_auto_skill == EQ::skills::SkillCount && !m_auto_tiger_claw) {
+		return;
+	}
+
+	if (!m_autoskill_timer.Check()) {
+		return;
+	}
+
+	if (
+		!target ||
+		target == this ||
+		target->GetHP() <= -10 ||
+		!IsAttackAllowed(target) ||
+		GetFeigned() ||
+		DivineAura()
+	) {
+		return;
+	}
+
+	if (aa_los_them_mob != target || !los_status || !los_status_facing) {
+		return;
+	}
+
+	if (!CombatRange(target)) {
+		return;
+	}
+
+	auto try_execute_auto_skill = [&](EQ::skills::SkillType skill) {
+		if (!CanUseAutoSkill(skill)) {
+			return;
+		}
+
+		pTimerType timer = pTimerCombatAbility;
+		if (ClientVersion() >= EQ::versions::ClientVersion::RoF2 && skill == EQ::skills::SkillTigerClaw) {
+			timer = pTimerCombatAbility2;
+		}
+
+		if (!p_timers.Expired(&database, timer, false)) {
+			return;
+		}
+
+		if (skill == EQ::skills::SkillBash) {
+			const bool is_slam_race = (
+				GetRace() == Race::Ogre ||
+				GetRace() == Race::Troll ||
+				GetRace() == Race::Barbarian
+			);
+			if (!is_slam_race) {
+				const EQ::ItemInstance *sec = GetInv().GetItem(EQ::invslot::slotSecondary);
+				if (!sec || !sec->GetItem() || sec->GetItem()->ItemType != EQ::item::ItemTypeShield) {
+					return;
+				}
+			}
+		} else if (skill == EQ::skills::SkillBackstab) {
+			const EQ::ItemInstance *wpn = GetInv().GetItem(EQ::invslot::slotPrimary);
+			if (!wpn || !wpn->GetItem() || wpn->GetItem()->ItemType != EQ::item::ItemType1HPiercing) {
+				return;
+			}
+
+			const int frontal_bs_chance = (
+				itembonuses.FrontalBackstabChance +
+				spellbonuses.FrontalBackstabChance +
+				aabonuses.FrontalBackstabChance
+			);
+			if (!BehindMob(target, GetX(), GetY()) && frontal_bs_chance <= 0) {
+				return;
+			}
+		}
+
+		CombatAbility_Struct ca{};
+		ca.m_target = target->GetID();
+		ca.m_atk = 100;
+		ca.m_skill = static_cast<uint32>(skill);
+		OPCombatAbility(&ca);
+	};
+
+	if (m_auto_skill != EQ::skills::SkillCount) {
+		try_execute_auto_skill(m_auto_skill);
+	}
+
+	if (
+		m_auto_tiger_claw &&
+		ClientVersion() >= EQ::versions::ClientVersion::RoF2 &&
+		GetTarget() == target &&
+		target->GetHP() > -10 &&
+		IsAttackAllowed(target)
+	) {
+		try_execute_auto_skill(EQ::skills::SkillTigerClaw);
+	}
+}
+
 //returns the reuse time in sec for the special attack used.
 int Mob::MonkSpecialAttack(Mob *other, uint8 unchecked_type)
 {

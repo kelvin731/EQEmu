@@ -540,6 +540,7 @@ void Client::CompleteConnect()
 	LoadPEQZoneFlags();
 	LoadZoneFlags();
 	LoadAccountFlags();
+	LoadAutoSkill();
 
     // A new zone client session cannot own checkouts
     // left behind by a previous crashed session.

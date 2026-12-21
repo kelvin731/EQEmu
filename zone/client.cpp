@@ -176,7 +176,8 @@ Client::Client() : Mob(
 				   tmSitting(0),
 				   parcel_timer(RuleI(Parcel, ParcelDeliveryDelay)),
 				   lazy_load_bank_check_timer(1000),
-				   bandolier_throttle_timer(0)
+				   bandolier_throttle_timer(0),
+				   m_autoskill_timer(250)
 {
 	eqs = nullptr;
 	for (auto client_filter = FilterNone; client_filter < _FilterCount; client_filter = eqFilterType(client_filter + 1)) {
@@ -484,7 +485,8 @@ Client::Client(EQStreamInterface *ieqs) : Mob(
 	tmSitting(0),
 	parcel_timer(RuleI(Parcel, ParcelDeliveryDelay)),
 	lazy_load_bank_check_timer(1000),
-	bandolier_throttle_timer(0)
+	bandolier_throttle_timer(0),
+	m_autoskill_timer(250)
 {
 	for (auto client_filter = FilterNone; client_filter < _FilterCount; client_filter = eqFilterType(client_filter + 1)) {
 		SetFilter(client_filter, FilterShow);
@@ -13319,4 +13321,125 @@ bool Client::UncompleteTask(int task_id)
 	);
 
 	return task_state->UncompleteTask(task_id);
+}
+
+bool Client::CanUseAutoSkill(EQ::skills::SkillType skill) const
+{
+	const uint8 class_id = GetClass();
+
+	switch (skill) {
+		case EQ::skills::SkillBash: {
+			const bool is_slam_race = (
+				GetRace() == Race::Ogre ||
+				GetRace() == Race::Troll ||
+				GetRace() == Race::Barbarian
+			);
+			return is_slam_race || MaxSkill(EQ::skills::SkillBash) > 0;
+		}
+		case EQ::skills::SkillKick: {
+			const uint32 allowed_kick_classes = RuleI(Combat, ExtraAllowedKickClassesBitmask);
+			const bool can_use_kick = (
+				class_id == Class::Warrior ||
+				class_id == Class::Ranger ||
+				class_id == Class::Monk ||
+				class_id == Class::Beastlord ||
+				class_id == Class::Berserker ||
+				(allowed_kick_classes & GetPlayerClassBit(class_id))
+			);
+			return can_use_kick && MaxSkill(EQ::skills::SkillKick) > 0;
+		}
+		case EQ::skills::SkillBackstab:
+			return class_id == Class::Rogue && MaxSkill(EQ::skills::SkillBackstab) > 0;
+		case EQ::skills::SkillFrenzy:
+			return class_id == Class::Berserker && MaxSkill(EQ::skills::SkillFrenzy) > 0;
+		case EQ::skills::SkillFlyingKick:
+		case EQ::skills::SkillDragonPunch:
+		case EQ::skills::SkillEagleStrike:
+		case EQ::skills::SkillTigerClaw:
+		case EQ::skills::SkillRoundKick:
+			return class_id == Class::Monk && MaxSkill(skill) > 0;
+		default:
+			return false;
+	}
+}
+
+bool Client::SetAutoSkill(EQ::skills::SkillType skill)
+{
+	if (!CanUseAutoSkill(skill)) {
+		return false;
+	}
+
+	if (ClientVersion() >= EQ::versions::ClientVersion::RoF2 && skill == EQ::skills::SkillTigerClaw) {
+		m_auto_tiger_claw = true;
+	} else {
+		m_auto_skill = skill;
+	}
+
+	SaveAutoSkill();
+	return true;
+}
+
+void Client::ClearAutoSkill()
+{
+	m_auto_skill = EQ::skills::SkillCount;
+	m_auto_tiger_claw = false;
+	SaveAutoSkill();
+}
+
+void Client::ClearAutoSkill(EQ::skills::SkillType skill)
+{
+	if (ClientVersion() >= EQ::versions::ClientVersion::RoF2 && skill == EQ::skills::SkillTigerClaw) {
+		m_auto_tiger_claw = false;
+	} else if (m_auto_skill == skill) {
+		m_auto_skill = EQ::skills::SkillCount;
+	}
+
+	SaveAutoSkill();
+}
+
+void Client::LoadAutoSkill()
+{
+	m_auto_skill = EQ::skills::SkillCount;
+	m_auto_tiger_claw = false;
+
+	auto k = GetScopedBucketKeys();
+	k.key = "autoskill";
+	auto b = DataBucket::GetData(&database, k);
+	if (!b.value.empty() && Strings::IsNumber(b.value)) {
+		const int skill_id = Strings::ToInt(b.value);
+		if (skill_id >= 0 && skill_id < EQ::skills::SkillCount) {
+			const auto skill = static_cast<EQ::skills::SkillType>(skill_id);
+			if (CanUseAutoSkill(skill)) {
+				m_auto_skill = skill;
+			}
+		}
+	}
+
+	if (ClientVersion() >= EQ::versions::ClientVersion::RoF2) {
+		k.key = "autoskill_tiger_claw";
+		auto tc = DataBucket::GetData(&database, k);
+		if (tc.value == "1" && CanUseAutoSkill(EQ::skills::SkillTigerClaw)) {
+			m_auto_tiger_claw = true;
+		}
+	}
+}
+
+void Client::SaveAutoSkill()
+{
+	auto k = GetScopedBucketKeys();
+	k.key = "autoskill";
+	if (m_auto_skill != EQ::skills::SkillCount) {
+		k.value = std::to_string(static_cast<int>(m_auto_skill));
+		DataBucket::SetData(&database, k);
+	} else {
+		DataBucket::DeleteData(&database, k);
+	}
+
+	k.key = "autoskill_tiger_claw";
+	if (m_auto_tiger_claw) {
+		k.value = "1";
+		DataBucket::SetData(&database, k);
+	} else {
+		DataBucket::DeleteData(&database, k);
+	}
 }
