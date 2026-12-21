@@ -891,9 +891,143 @@ bool BaseGuildManager::GetEntireGuild(uint32 guild_id, std::vector<CharGuildInfo
 		members.push_back(ci);
 	}
 
+	std::string bot_query = fmt::format(
+		"SELECT b.`bot_id`, b.`name`, b.`class`, b.`level`, b.`last_spawn`, b.`zone_id`,"
+		" bg.`guild_id`, bg.`rank`, bg.`tribute_enable`, bg.`total_tribute`, bg.`last_tribute`,"
+		" bg.`banker`, bg.`public_note`, bg.`alt`, bg.`online` "
+		" FROM `bot_data` AS b INNER JOIN `bot_guild_members` AS bg ON b.`bot_id` = bg.`bot_id`"
+		" WHERE bg.`guild_id` = {}",
+		guild_id
+	);
+	auto bot_results = m_db->QueryDatabase(bot_query);
+	if (bot_results.Success()) {
+		for (auto row = bot_results.begin(); row != bot_results.end(); ++row) {
+			auto ci = new CharGuildInfo;
+			ProcessGuildMember(row, *ci);
+			members.push_back(ci);
+		}
+	}
+
 	LogGuilds("Retrieved entire guild member list for guild [{}] from the database", guild_id);
 
 	return true;
+}
+
+bool BaseGuildManager::GetBotGuildInfo(const char *bot_name, CharGuildInfo &into)
+{
+	if (!bot_name || !*bot_name) {
+		return false;
+	}
+
+	std::string query = fmt::format(
+		"SELECT b.`bot_id`, b.`name`, b.`class`, b.`level`, b.`last_spawn`, b.`zone_id`,"
+		" bg.`guild_id`, bg.`rank`, bg.`tribute_enable`, bg.`total_tribute`, bg.`last_tribute`,"
+		" bg.`banker`, bg.`public_note`, bg.`alt`, bg.`online` "
+		" FROM `bot_data` AS b LEFT JOIN `bot_guild_members` AS bg ON b.`bot_id` = bg.`bot_id`"
+		" WHERE b.`name` = '{}' LIMIT 1",
+		Strings::Escape(bot_name)
+	);
+	auto results = m_db->QueryDatabase(query);
+	if (!results.Success() || results.RowCount() == 0) {
+		return false;
+	}
+
+	auto row = results.begin();
+	ProcessGuildMember(row, into);
+	return true;
+}
+
+bool BaseGuildManager::GetBotGuildInfo(uint32 bot_id, CharGuildInfo &into)
+{
+	if (!bot_id) {
+		return false;
+	}
+
+	std::string query = fmt::format(
+		"SELECT b.`bot_id`, b.`name`, b.`class`, b.`level`, b.`last_spawn`, b.`zone_id`,"
+		" bg.`guild_id`, bg.`rank`, bg.`tribute_enable`, bg.`total_tribute`, bg.`last_tribute`,"
+		" bg.`banker`, bg.`public_note`, bg.`alt`, bg.`online` "
+		" FROM `bot_data` AS b LEFT JOIN `bot_guild_members` AS bg ON b.`bot_id` = bg.`bot_id`"
+		" WHERE b.`bot_id` = {} LIMIT 1",
+		bot_id
+	);
+	auto results = m_db->QueryDatabase(query);
+	if (!results.Success() || results.RowCount() == 0) {
+		return false;
+	}
+
+	auto row = results.begin();
+	ProcessGuildMember(row, into);
+	return true;
+}
+
+bool BaseGuildManager::SetBotGuild(uint32 bot_id, uint32 guild_id, uint8 rank)
+{
+	if (!bot_id) {
+		return false;
+	}
+
+	if (guild_id == GUILD_NONE || guild_id == 0) {
+		auto results = m_db->QueryDatabase(
+			fmt::format("DELETE FROM `bot_guild_members` WHERE `bot_id` = {}", bot_id)
+		);
+		return results.Success();
+	}
+
+	auto results = m_db->QueryDatabase(
+		fmt::format(
+			"REPLACE INTO `bot_guild_members` (`bot_id`, `guild_id`, `rank`, `tribute_enable`, `total_tribute`, `last_tribute`, `banker`, `public_note`, `alt`, `online`)"
+			" VALUES ({}, {}, {}, 0, 0, 0, 0, '', 0, 1)",
+			bot_id,
+			guild_id,
+			rank
+		)
+	);
+	return results.Success();
+}
+
+bool BaseGuildManager::SetBotGuildRank(uint32 bot_id, uint8 rank)
+{
+	if (!bot_id) {
+		return false;
+	}
+
+	auto results = m_db->QueryDatabase(
+		fmt::format("UPDATE `bot_guild_members` SET `rank` = {} WHERE `bot_id` = {}", rank, bot_id)
+	);
+	return results.Success();
+}
+
+bool BaseGuildManager::SetBotPublicNote(uint32 bot_id, const std::string &public_note)
+{
+	if (!bot_id) {
+		return false;
+	}
+
+	auto results = m_db->QueryDatabase(
+		fmt::format(
+			"UPDATE `bot_guild_members` SET `public_note` = '{}' WHERE `bot_id` = {}",
+			Strings::Escape(public_note),
+			bot_id
+		)
+	);
+	return results.Success();
+}
+
+bool BaseGuildManager::UpdateDbBotOnline(uint32 bot_id, bool status)
+{
+	if (!bot_id) {
+		return false;
+	}
+
+	auto results = m_db->QueryDatabase(
+		fmt::format(
+			"UPDATE `bot_guild_members` SET `online` = {} WHERE `bot_id` = {}",
+			status ? 1 : 0,
+			bot_id
+		)
+	);
+	return results.Success();
 }
 
 bool BaseGuildManager::GetCharInfo(const char *char_name, CharGuildInfo &into)

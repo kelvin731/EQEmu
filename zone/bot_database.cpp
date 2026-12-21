@@ -458,6 +458,12 @@ bool BotDatabase::LoadBot(const uint32 bot_id, Bot*& loaded_bot)
 		loaded_bot->SetTitle(e.title);
 		loaded_bot->SetSuffix(e.suffix);
 		loaded_bot->SetExpansionBitmask(e.expansion_bitmask);
+
+		CharGuildInfo gci;
+		if (guild_mgr.GetBotGuildInfo(bot_id, gci) && gci.guild_id != GUILD_NONE && gci.guild_id != 0) {
+			loaded_bot->SetGuildID(gci.guild_id);
+			loaded_bot->SetGuildRank(gci.rank);
+		}
 	}
 
 	return true;
@@ -589,6 +595,7 @@ bool BotDatabase::DeleteBot(const uint32 bot_id)
 	}
 
 	BotDataRepository::DeleteOne(database, bot_id);
+	guild_mgr.SetBotGuild(bot_id, GUILD_NONE, GUILD_RANK_NONE);
 
 	return true;
 }

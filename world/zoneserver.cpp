@@ -944,6 +944,12 @@ void ZoneServer::HandleMessage(uint16 opcode, const EQ::Net::Packet &p) {
 			safe_delete(whom);
 			break;
 		}
+		case ServerOP_BotWhoUpdate: {
+			if (pack->size == sizeof(ServerBotWhoUpdate_Struct)) {
+				ClientList::Instance()->BotWhoUpdate(this, (const ServerBotWhoUpdate_Struct*) pack->pBuffer);
+			}
+			break;
+		}
 		case ServerOP_RequestOnlineGuildMembers: {
 			auto srogms = (ServerRequestOnlineGuildMembers_Struct*) pack->pBuffer;
 			ClientList::Instance()->SendOnlineGuildMembers(srogms->FromID, srogms->GuildID);

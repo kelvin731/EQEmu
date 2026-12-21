@@ -77,6 +77,17 @@ void ClientList::Process() {
 	}
 }
 
+void ClientList::BotWhoUpdate(ZoneServer* zoneserver, const ServerBotWhoUpdate_Struct* s) {
+	if (!s || !s->bot_id) {
+		return;
+	}
+	if (!s->online) {
+		m_online_bots.erase(s->bot_id);
+		return;
+	}
+	m_online_bots[s->bot_id] = std::make_pair(zoneserver, *s);
+}
+
 void ClientList::CLERemoveZSRef(ZoneServer* iZS) {
 	LinkedListIterator<ClientListEntry*> iterator(clientlist);
 
@@ -87,6 +98,14 @@ void ClientList::CLERemoveZSRef(ZoneServer* iZS) {
 			iterator.GetData()->LeavingZone();
 		}
 		iterator.Advance();
+	}
+
+	for (auto it = m_online_bots.begin(); it != m_online_bots.end(); ) {
+		if (it->second.first == iZS) {
+			it = m_online_bots.erase(it);
+		} else {
+			++it;
+		}
 	}
 }
 
@@ -699,6 +718,28 @@ void ClientList::SendWhoAll(uint32 fromid,const char* to, int16 admin, Who_All_S
 			countclients.Advance();
 		}
 
+		for (const auto &entry : m_online_bots) {
+			const auto &bot = entry.second.second;
+			const char *tmpZone = ZoneName(bot.zone_id);
+			const char *botGuildName = (bot.guild_id != GUILD_NONE && bot.guild_id > 0) ? guild_mgr.GetGuildName(bot.guild_id) : "";
+			if (whom == 0 || (
+				(whom->gmlookup == 0xFFFF) &&
+				(whom->lvllow == 0xFFFF || (bot.level >= whom->lvllow && bot.level <= whom->lvlhigh)) &&
+				(whom->wclass == 0xFFFF || bot.class_ == whom->wclass) &&
+				(whom->wrace == 0xFFFF || bot.race == whom->wrace) &&
+				(whomlen == 0 || (
+					(tmpZone != 0 && strncasecmp(tmpZone, whom->whom, whomlen) == 0) ||
+					strncasecmp(bot.name, whom->whom, whomlen) == 0 ||
+					(botGuildName && *botGuildName && strncasecmp(botGuildName, whom->whom, whomlen) == 0)
+				))
+			)) {
+				totalusers++;
+				if (totalusers <= 20 || admin >= AccountStatus::GMAdmin) {
+					totallength = totallength + strlen(bot.name) + (botGuildName ? strlen(botGuildName) : 0) + 5;
+				}
+			}
+		}
+
 		uint32 plid=fromid;
 		uint32 playerineqstring=5001;
 		const char line2[]="---------------------------";
@@ -908,6 +949,61 @@ void ClientList::SendWhoAll(uint32 fromid,const char* to, int16 admin, Who_All_S
 				bufptr+=sizeof(uint32);
 			}
 			iterator.Advance();
+		}
+
+		for (const auto &entry : m_online_bots) {
+			if (idx + 1 >= (int)totalusers) {
+				break;
+			}
+			const auto &bot = entry.second.second;
+			const char *tmpZone = ZoneName(bot.zone_id);
+			const char *botGuildName = (bot.guild_id != GUILD_NONE && bot.guild_id > 0) ? guild_mgr.GetGuildName(bot.guild_id) : "";
+			if (whom == 0 || (
+				(whom->gmlookup == 0xFFFF) &&
+				(whom->lvllow == 0xFFFF || (bot.level >= whom->lvllow && bot.level <= whom->lvlhigh)) &&
+				(whom->wclass == 0xFFFF || bot.class_ == whom->wclass) &&
+				(whom->wrace == 0xFFFF || bot.race == whom->wrace) &&
+				(whomlen == 0 || (
+					(tmpZone != 0 && strncasecmp(tmpZone, whom->whom, whomlen) == 0) ||
+					strncasecmp(bot.name, whom->whom, whomlen) == 0 ||
+					(botGuildName && *botGuildName && strncasecmp(botGuildName, whom->whom, whomlen) == 0)
+				))
+			)) {
+				idx++;
+				char guildbuffer[67] = {0};
+				if (botGuildName && *botGuildName) {
+					sprintf(guildbuffer, "<%s>", botGuildName);
+				}
+
+				uint32 formatstring = 5025;
+				uint32 pidstring = 0xFFFFFFFF;
+				uint32 rankstring = 0xFFFFFFFF;
+				uint32 unknown80[2] = {0xFFFFFFFF, 0xFFFFFFFF};
+				uint32 zonestring = 5006;
+				uint32 plzone = bot.zone_id;
+				uint32 plclass_ = bot.class_;
+				uint32 pllevel = bot.level;
+				uint32 plrace = bot.race;
+				char plname[64] = {0};
+				strn0cpy(plname, bot.name, sizeof(plname));
+				char placcount[30] = {0};
+
+				memcpy(bufptr, &formatstring, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &pidstring, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &plname, strlen(plname) + 1); bufptr += strlen(plname) + 1;
+				memcpy(bufptr, &rankstring, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &guildbuffer, strlen(guildbuffer) + 1); bufptr += strlen(guildbuffer) + 1;
+				memcpy(bufptr, &unknown80[0], sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &unknown80[1], sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &zonestring, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &plzone, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &plclass_, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &pllevel, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &plrace, sizeof(uint32)); bufptr += sizeof(uint32);
+				memcpy(bufptr, &placcount, strlen(placcount) + 1); bufptr += strlen(placcount) + 1;
+				uint32 ending = 207;
+				memcpy(bufptr, &ending, sizeof(uint32)); bufptr += sizeof(uint32);
+			}
 		}
 
 		SendPacket(to,pack2);

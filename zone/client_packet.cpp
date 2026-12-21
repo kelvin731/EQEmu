@@ -8100,9 +8100,13 @@ void Client::Handle_OP_GuildDemote(const EQApplicationPacket *app)
 	auto target_client = entity_list.GetClientByName(target);
 
 	CharGuildInfo gci;
+	bool is_bot = false;
 	if (!guild_mgr.GetCharInfo(demote->target, gci)) {
-		Message(Chat::Red, "Unable to find '%s'", demote->target);
-		return;
+		if (!guild_mgr.GetBotGuildInfo(demote->target, gci)) {
+			Message(Chat::Red, "Unable to find '%s'", demote->target);
+			return;
+		}
+		is_bot = true;
 	}
 
 	if (gci.rank == GUILD_LEADER) {
@@ -8126,7 +8130,8 @@ void Client::Handle_OP_GuildDemote(const EQApplicationPacket *app)
 		(ClientVersion() < EQ::versions::ClientVersion::RoF && GuildRank() <= GUILD_OFFICER)) &&
 		gci.rank > GuildRank()))
 	{
-		if (!guild_mgr.SetGuildRank(gci.char_id, rank))
+		bool rank_ok = is_bot ? guild_mgr.SetBotGuildRank(gci.char_id, rank) : guild_mgr.SetGuildRank(gci.char_id, rank);
+		if (!rank_ok)
 		{
 			Message(Chat::Red, "Error while setting rank %d on '%s'.", rank, demote->target);
 			LogGuilds("Demoting [{}] ([{}]) from rank [{}] ([{}]) to [{}] ([{}]) in [{}] ([{}]) FAILED.",
@@ -8142,18 +8147,28 @@ void Client::Handle_OP_GuildDemote(const EQApplicationPacket *app)
 			return;
 		}
 
-		auto c = entity_list.GetClientByName(demote->target);
-		if (c) {
-			c->SetGuildRank(rank);
-			c->SendAppearancePacket(AppearanceType::GuildRank, rank, false);
+		if (is_bot) {
+			auto b = entity_list.GetBotByBotName(demote->target);
+			if (b) {
+				b->SetGuildRank(rank);
+				b->SendAppearancePacket(AppearanceType::GuildRank, rank, false);
+			}
+			guild_mgr.MemberRankUpdate(gci.guild_id, rank, 0, 0, false, demote->target);
 		}
+		else {
+			auto c = entity_list.GetClientByName(demote->target);
+			if (c) {
+				c->SetGuildRank(rank);
+				c->SendAppearancePacket(AppearanceType::GuildRank, rank, false);
+			}
 
-		bool banker_status = guild_mgr.GetGuildBankerStatus(gci.guild_id, rank);
-		if (gci.banker != banker_status) {
-			gci.banker = banker_status;
+			bool banker_status = guild_mgr.GetGuildBankerStatus(gci.guild_id, rank);
+			if (gci.banker != banker_status) {
+				gci.banker = banker_status;
+			}
+			guild_mgr.UpdateDbBankerFlag(gci.char_id, gci.banker);
+			guild_mgr.MemberRankUpdate(gci.guild_id, rank, gci.banker, gci.alt, false, demote->target);
 		}
-		guild_mgr.UpdateDbBankerFlag(gci.char_id, gci.banker);
-		guild_mgr.MemberRankUpdate(gci.guild_id, rank, gci.banker, gci.alt, false, demote->target);
 
 		LogGuilds("Demoting [{}] ([{}]) from rank [{}] ([{}]) to [{}] ([{}]) in [{}] ([{}])",
 				  demote->target,
@@ -8347,6 +8362,76 @@ void Client::Handle_OP_GuildInvite(const EQApplicationPacket *app)
 			//they are in some other guild
 			Message(Chat::Red, "Player is in a guild.");
 			return;
+		}
+	}
+	else if (invitee->IsBot()) {
+		Bot *bot = invitee->CastToBot();
+		if (!bot) {
+			return;
+		}
+
+		if (bot->GuildID() == GuildID()) {
+			if (rank == GUILD_LEADER) {
+				Message(Chat::Red, "A bot cannot be made guild leader.");
+				return;
+			}
+			if (rank == GUILD_RANK_NONE || rank > GUILD_MAX_RANK) {
+				rank = GUILD_RECRUIT;
+			}
+			if (rank > bot->GuildRank()) {
+				if (!guild_mgr.CheckPermission(GuildID(), GuildRank(), GUILD_ACTION_MEMBERS_DEMOTE) ||
+					(ClientVersion() < EQ::versions::ClientVersion::RoF && GuildRank() > GUILD_OFFICER)) {
+					Message(Chat::Red, "You don't have permission to demote.");
+					return;
+				}
+			}
+			else if (rank < bot->GuildRank()) {
+				if (!guild_mgr.CheckPermission(GuildID(), GuildRank(), GUILD_ACTION_MEMBERS_PROMOTE) ||
+					(ClientVersion() < EQ::versions::ClientVersion::RoF && GuildRank() > GUILD_OFFICER)) {
+					Message(Chat::Red, "You don't have permission to promote.");
+					return;
+				}
+			}
+			else {
+				Message(Chat::Red, "That member is already that rank.");
+				return;
+			}
+
+			if (!guild_mgr.SetBotGuildRank(bot->GetBotID(), rank)) {
+				Message(Chat::Red, "There was an error updating the bot's guild rank.");
+				return;
+			}
+
+			bot->SetGuildRank(rank);
+			bot->SendAppearancePacket(AppearanceType::GuildRank, rank, false);
+			guild_mgr.MemberRankUpdate(GuildID(), rank, 0, 0, false, bot->GetCleanName());
+			Message(Chat::White, "%s is now rank %s in %s.", bot->GetCleanName(), guild_mgr.GetRankName(GuildID(), rank), guild_mgr.GetGuildName(GuildID()));
+		}
+		else if (!bot->IsInAGuild()) {
+			uint8 target_rank = (rank == GUILD_RANK_NONE || rank == GUILD_LEADER || rank > GUILD_MAX_RANK) ? GUILD_RECRUIT : rank;
+			if (!guild_mgr.SetBotGuild(bot->GetBotID(), GuildID(), target_rank)) {
+				Message(Chat::Red, "Failed to add %s to guild.", bot->GetCleanName());
+				return;
+			}
+
+			guild_mgr.UpdateDbBotOnline(bot->GetBotID(), true);
+			bot->SetGuildID(GuildID());
+			bot->SetGuildRank(target_rank);
+			bot->SendGuildSpawnAppearance();
+			bot->UpdateWorldWho(true);
+			guild_mgr.SendToWorldMemberAdd(
+				GuildID(),
+				bot->GetBotID(),
+				bot->GetLevel(),
+				bot->GetClass(),
+				target_rank,
+				bot->GetZoneID(),
+				bot->GetCleanName()
+			);
+			Message(Chat::White, "%s has joined %s.", bot->GetCleanName(), guild_mgr.GetGuildName(GuildID()));
+		}
+		else {
+			Message(Chat::Red, "%s is already in a guild.", bot->GetCleanName());
 		}
 	}
 }
@@ -8609,9 +8694,13 @@ void Client::Handle_OP_GuildPromote(const EQApplicationPacket *app)
 		}
 
 		CharGuildInfo gci;
+		bool is_bot = false;
 		if (!guild_mgr.GetCharInfo(promote->target, gci)) {
-			Message(Chat::Red, "Unable to find '%s'", promote->target);
-			return;
+			if (!guild_mgr.GetBotGuildInfo(promote->target, gci)) {
+				Message(Chat::Red, "Unable to find '%s'", promote->target);
+				return;
+			}
+			is_bot = true;
 		}
 		if (gci.guild_id != GuildID()) {
 			Message(Chat::Red, "You aren't in the same guild, what do you think you are doing?");
@@ -8630,21 +8719,32 @@ void Client::Handle_OP_GuildPromote(const EQApplicationPacket *app)
 			guild_mgr.GetRankName(GuildID(), rank), rank,
 			guild_mgr.GetGuildName(GuildID()), GuildID());
 
-		if (!guild_mgr.SetGuildRank(gci.char_id, rank)) {
+		bool rank_ok = is_bot ? guild_mgr.SetBotGuildRank(gci.char_id, rank) : guild_mgr.SetGuildRank(gci.char_id, rank);
+		if (!rank_ok) {
 			Message(Chat::Red, "Error while setting rank %d on '%s'.", rank, promote->target);
 			return;
 		}
 
-		auto c = entity_list.GetClientByName(promote->target);
-		if (c) {
-			c->SetGuildRank(rank);
-			c->SendAppearancePacket(AppearanceType::GuildRank, rank, false);
+		if (is_bot) {
+			auto b = entity_list.GetBotByBotName(promote->target);
+			if (b) {
+				b->SetGuildRank(rank);
+				b->SendAppearancePacket(AppearanceType::GuildRank, rank, false);
+			}
+			guild_mgr.MemberRankUpdate(gci.guild_id, rank, 0, 0, false, promote->target);
 		}
+		else {
+			auto c = entity_list.GetClientByName(promote->target);
+			if (c) {
+				c->SetGuildRank(rank);
+				c->SendAppearancePacket(AppearanceType::GuildRank, rank, false);
+			}
 
-		bool banker_status = guild_mgr.GetGuildBankerStatus(gci.guild_id, rank);
+			bool banker_status = guild_mgr.GetGuildBankerStatus(gci.guild_id, rank);
 
-		guild_mgr.UpdateDbBankerFlag(gci.char_id, gci.banker);
-		guild_mgr.MemberRankUpdate(gci.guild_id, rank, gci.banker, gci.alt, false, promote->target);
+			guild_mgr.UpdateDbBankerFlag(gci.char_id, gci.banker);
+			guild_mgr.MemberRankUpdate(gci.guild_id, rank, gci.banker, gci.alt, false, promote->target);
+		}
 	}
 	return;
 }
@@ -8661,9 +8761,13 @@ void Client::Handle_OP_GuildPublicNote(const EQApplicationPacket *app)
 	GuildUpdate_PublicNote* gpn = (GuildUpdate_PublicNote*)app->pBuffer;
 
 	CharGuildInfo gci;
+	bool is_bot = false;
 	if (!guild_mgr.GetCharInfo(gpn->target, gci)) {
-		Message(Chat::Red, "Unable to find '%s'", gpn->target);
-		return;
+		if (!guild_mgr.GetBotGuildInfo(gpn->target, gci)) {
+			Message(Chat::Red, "Unable to find '%s'", gpn->target);
+			return;
+		}
+		is_bot = true;
 	}
 	if (gci.guild_id != GuildID()) {
 		Message(Chat::Red, "You aren't in the same guild, what do you think you are doing?");
@@ -8682,7 +8786,8 @@ void Client::Handle_OP_GuildPublicNote(const EQApplicationPacket *app)
 		guild_mgr.GetGuildName(GuildID()), GuildID(),
 		gpn->note);
 
-	if (!guild_mgr.SetPublicNote(gci.char_id, std::string(gpn->note))) {
+	bool note_ok = is_bot ? guild_mgr.SetBotPublicNote(gci.char_id, std::string(gpn->note)) : guild_mgr.SetPublicNote(gci.char_id, std::string(gpn->note));
+	if (!note_ok) {
 		Message(Chat::Red, "Failed to set public note on %s", gpn->target);
 	}
 	else {
@@ -8728,20 +8833,38 @@ void Client::Handle_OP_GuildRemove(const EQApplicationPacket *app)
 		}
 		else {
 			CharGuildInfo gci;
-			if (!guild_mgr.GetCharInfo(gc->othername, gci)) {
+			if (guild_mgr.GetCharInfo(gc->othername, gci)) {
+				if (gci.guild_id != GuildID()) {
+					Message(Chat::Red, "You aren't in the same guild, what do you think you are doing?");
+					return;
+				}
+				char_id = gci.char_id;
+
+				LogGuilds("Removing remote/offline [{}] ([{}]) into guild [{}] ([{}])",
+					gci.char_name.c_str(), gci.char_id,
+					guild_mgr.GetGuildName(GuildID()), GuildID());
+				guild_mgr.RemoveMember(gci.guild_id, gci.char_id, gci.char_name);
+			}
+			else if (guild_mgr.GetBotGuildInfo(gc->othername, gci)) {
+				if (gci.guild_id != GuildID()) {
+					Message(Chat::Red, "You aren't in the same guild, what do you think you are doing?");
+					return;
+				}
+				guild_mgr.SetBotGuild(gci.char_id, GUILD_NONE, GUILD_RANK_NONE);
+				guild_mgr.SendToWorldMemberRemove(GuildID(), gci.char_name);
+				auto b = entity_list.GetBotByBotName(gci.char_name);
+				if (b) {
+					b->SetGuildID(GUILD_NONE);
+					b->SetGuildRank(GUILD_RANK_NONE);
+					b->SendGuildSpawnAppearance();
+					b->UpdateWorldWho(true);
+				}
+				Message(Chat::White, "%s has been removed from %s.", gci.char_name.c_str(), guild_mgr.GetGuildName(GuildID()));
+			}
+			else {
 				Message(Chat::Red, "Unable to find '%s'", gc->othername);
 				return;
 			}
-			if (gci.guild_id != GuildID()) {
-				Message(Chat::Red, "You aren't in the same guild, what do you think you are doing?");
-				return;
-			}
-			char_id = gci.char_id;
-
-			LogGuilds("Removing remote/offline [{}] ([{}]) into guild [{}] ([{}])",
-				gci.char_name.c_str(), gci.char_id,
-				guild_mgr.GetGuildName(GuildID()), GuildID());
-			guild_mgr.RemoveMember(gci.guild_id, gci.char_id, gci.char_name);
 		}
 		}
 	return;

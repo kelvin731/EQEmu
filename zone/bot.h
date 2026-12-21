@@ -286,6 +286,10 @@ public:
 	inline bool IsInGuild(uint32 in_gid) const { return (in_gid == _guildId && IsInAGuild()); }
 	inline uint32 GuildID() const { return _guildId; }
 	inline uint8	GuildRank()	const { return _guildRank; }
+	inline void SetGuildID(uint32 guild_id) { _guildId = guild_id; }
+	inline void SetGuildRank(uint8 rank) { _guildRank = rank; }
+	void SendGuildSpawnAppearance();
+	void UpdateWorldWho(bool online = true);
 
 	// Class Methods
 	bool IsValidRaceClassCombo();

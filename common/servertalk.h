@@ -129,6 +129,7 @@
 #define ServerOP_GuildURL                         0x007D
 #define ServerOP_GuildSendGuildList				  0x007E
 #define ServerOP_GuildMembersList                 0x007F
+#define ServerOP_BotWhoUpdate                     0x0080
 
 #define ServerOP_ParcelDelivery                   0x0090
 #define ServerOP_ParcelPrune                      0x0091
@@ -803,6 +804,17 @@ struct ServerWhoAll_Struct {
 	uint16 lvllow; // FF FF = no numbers
 	uint16 lvlhigh; // FF FF = no numbers
 	uint16 gmlookup; // FF FF = not doing /who all gm
+};
+
+struct ServerBotWhoUpdate_Struct {
+	uint32 bot_id;
+	char   name[64];
+	uint8  level;
+	uint8  class_;
+	uint16 race;
+	uint32 zone_id;
+	uint32 guild_id;
+	uint8  online;
 };
 
 struct ServerFriendsWho_Struct {

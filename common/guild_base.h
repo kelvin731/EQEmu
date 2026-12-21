@@ -140,6 +140,12 @@ class BaseGuildManager
 		//queries
 		bool	GetCharInfo(const char *char_name, CharGuildInfo &into);
 		bool	GetCharInfo(uint32 char_id, CharGuildInfo &into);
+		bool	GetBotGuildInfo(const char *bot_name, CharGuildInfo &into);
+		bool	GetBotGuildInfo(uint32 bot_id, CharGuildInfo &into);
+		bool	SetBotGuild(uint32 bot_id, uint32 guild_id, uint8 rank);
+		bool	SetBotGuildRank(uint32 bot_id, uint8 rank);
+		bool	SetBotPublicNote(uint32 bot_id, const std::string &public_note);
+		bool	UpdateDbBotOnline(uint32 bot_id, bool status);
 		bool	GetEntireGuild(uint32 guild_id, std::vector<CharGuildInfo *> &members);	//caller is responsible for deleting each pointer in the resulting vector.
 		bool	GuildExists(uint32 guild_id) const;
 		bool	GetGuildMOTD(uint32 guild_id, char *motd_buffer, char *setter_buffer) const;

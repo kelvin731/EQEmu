@@ -67,6 +67,7 @@ public:
 	bool	SendPacket(const char* to, ServerPacket* pack);
 
 	void	ClientUpdate(ZoneServer* zoneserver, ServerClientList_Struct* scl);
+	void	BotWhoUpdate(ZoneServer* zoneserver, const ServerBotWhoUpdate_Struct* s);
 	void	CLERemoveZSRef(ZoneServer* iZS);
 	ClientListEntry* CheckAuth(uint32 loginserver_account_id, const char* key);
 	ClientListEntry* FindCharacter(const char* name);
@@ -127,4 +128,5 @@ private:
 	Timer                                                      m_poll_cache_timer;
 	std::unordered_set<uint32_t>                               m_gm_zone_server_ids;
 	std::unordered_map<uint32_t, std::unordered_set<uint32_t>> m_guild_zone_server_ids;
+	std::unordered_map<uint32_t, std::pair<ZoneServer*, ServerBotWhoUpdate_Struct>> m_online_bots;
 };

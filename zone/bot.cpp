@@ -28,6 +28,9 @@
 #include "zone/object.h"
 #include "zone/quest_parser_collection.h"
 #include "zone/raids.h"
+#include "zone/worldserver.h"
+
+extern WorldServer worldserver;
 
 /*
 TODO bot rewrite:
@@ -3593,6 +3596,14 @@ void Bot::BotPullerProcess(Client* bot_owner, Raid* raid) {
 }
 
 void Bot::Depop() {
+	if (GetBotID()) {
+		if (IsInAGuild()) {
+			guild_mgr.UpdateDbBotOnline(GetBotID(), false);
+			guild_mgr.SendGuildMemberUpdateToWorld(GetCleanName(), GuildID(), 0, time(nullptr));
+		}
+		UpdateWorldWho(false);
+	}
+
 	WipeHateList();
 	entity_list.RemoveFromHateLists(this);
 	RemoveAllAuras();
@@ -3661,6 +3672,13 @@ bool Bot::Spawn(Client* botCharacterOwner) {
 
 		m_targetable = true;
 		entity_list.AddBot(this, true, true);
+
+		if (IsInAGuild()) {
+			guild_mgr.UpdateDbBotOnline(GetBotID(), true);
+			guild_mgr.SendGuildMemberUpdateToWorld(GetCleanName(), GuildID(), GetZoneID(), time(nullptr));
+			SendGuildSpawnAppearance();
+		}
+		UpdateWorldWho(true);
 
 		ClearDataBucketCache();
 		LoadDataBucketsCache();
@@ -3808,9 +3826,46 @@ uint32 Bot::GetBotItemBySlot(uint16 slot_id)
 	return item_id;
 }
 
+void Bot::SendGuildSpawnAppearance() {
+	if (!IsInAGuild()) {
+		SendAppearancePacket(AppearanceType::GuildID, GUILD_NONE);
+	} else {
+		uint32 display = guild_mgr.CheckPermission(GuildID(), GuildRank(), GUILD_ACTION_DISPLAY_GUILD_NAME) ? 1 : 0;
+		SendAppearancePacket(AppearanceType::GuildID, GuildID(), true);
+		SendAppearancePacket(AppearanceType::GuildRank, GuildRank(), true);
+		SendAppearancePacket(AppearanceType::GuildShow, display, true);
+	}
+}
+
+void Bot::UpdateWorldWho(bool online) {
+	if (!GetBotID() || !worldserver.Connected()) {
+		return;
+	}
+
+	auto pack = new ServerPacket(ServerOP_BotWhoUpdate, sizeof(ServerBotWhoUpdate_Struct));
+	auto *s = (ServerBotWhoUpdate_Struct *) pack->pBuffer;
+	s->bot_id   = GetBotID();
+	strn0cpy(s->name, GetCleanName(), sizeof(s->name));
+	s->level    = GetLevel();
+	s->class_   = GetClass();
+	s->race     = GetRace();
+	s->zone_id  = GetZoneID();
+	s->guild_id = IsInAGuild() ? GuildID() : GUILD_NONE;
+	s->online   = online ? 1 : 0;
+	worldserver.SendPacket(pack);
+	safe_delete(pack);
+}
+
 void Bot::SetLevel(uint8 in_level, bool command) {
-	if (in_level > 0)
+	if (in_level > 0) {
 		Mob::SetLevel(in_level, command);
+		if (GetID() > 0 && GetBotID() > 0) {
+			UpdateWorldWho(true);
+			if (IsInAGuild()) {
+				guild_mgr.SendToWorldMemberLevelUpdate(GuildID(), in_level, GetCleanName());
+			}
+		}
+	}
 }
 
 void Bot::FillSpawnStruct(NewSpawn_Struct* ns, Mob* ForWho) {
@@ -3826,7 +3881,7 @@ void Bot::FillSpawnStruct(NewSpawn_Struct* ns, Mob* ForWho) {
 			ns->spawn.guildID = 0xFFFFFFFF;		// 0xFFFFFFFF = NO GUILD, 0 = Unknown Guild
 		ns->spawn.is_npc = 0;				// 0=no, 1=yes
 		ns->spawn.is_pet = 0;
-		ns->spawn.guildrank = 0;
+		ns->spawn.guildrank = IsInAGuild() ? GuildRank() : 0;
 		ns->spawn.showhelm = GetShowHelm() ? 1 : 0;
 		ns->spawn.flymode = 0;
 		ns->spawn.size = 0;

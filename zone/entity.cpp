@@ -4925,6 +4925,46 @@ void EntityList::ZoneWho(Client *c, Who_All_Struct *Who)
 		}
 	}
 
+	std::list<Bot *> bot_sub_list;
+	for (const auto &entry : bot_list) {
+		Bot *BotEntry = entry.second;
+		if (!BotEntry) {
+			continue;
+		}
+		if ((Who->wrace != 0xFFFFFFFF) && (BotEntry->GetRace() != Who->wrace)) {
+			continue;
+		}
+		if ((Who->wclass != 0xFFFFFFFF) && (BotEntry->GetClass() != Who->wclass)) {
+			continue;
+		}
+		if ((Who->lvllow != 0xFFFFFFFF) && (BotEntry->GetLevel() < Who->lvllow)) {
+			continue;
+		}
+		if ((Who->lvlhigh != 0xFFFFFFFF) && (BotEntry->GetLevel() > Who->lvlhigh)) {
+			continue;
+		}
+		if (Who->guildid != 0xFFFFFFFF) {
+			if (Who->guildid == 0xFFFFFFFC || Who->guildid == 0xFFFFFFFB) {
+				continue;
+			}
+			if (!BotEntry->IsInAGuild() || Who->guildid != BotEntry->GuildID()) {
+				continue;
+			}
+		}
+		const char *bot_guild_name = BotEntry->IsInAGuild() ? guild_mgr.GetGuildName(BotEntry->GuildID()) : "";
+		if (WhomLength && strncasecmp(Who->whom, BotEntry->GetCleanName(), WhomLength) &&
+			(!bot_guild_name || !*bot_guild_name || strncasecmp(bot_guild_name, Who->whom, WhomLength))) {
+			continue;
+		}
+
+		Entries++;
+		bot_sub_list.push_back(BotEntry);
+		PacketLength = PacketLength + strlen(BotEntry->GetCleanName());
+		if (bot_guild_name && strlen(bot_guild_name) > 0) {
+			PacketLength = PacketLength + strlen(bot_guild_name) + 2;
+		}
+	}
+
 	PacketLength = PacketLength + sizeof(WhoAllReturnStruct) + (47 * Entries);
 	auto outapp = new EQApplicationPacket(OP_WhoAllResponse, PacketLength);
 	char *Buffer = (char *)outapp->pBuffer;
@@ -5040,6 +5080,47 @@ void EntityList::ZoneWho(Client *c, Who_All_Struct *Who)
 			Buffer += sizeof(WhoAllPlayerPart4);
 		}
 
+	}
+
+	for (Bot *BotEntry : bot_sub_list) {
+		if (!BotEntry) {
+			continue;
+		}
+		std::string GuildName;
+		if (BotEntry->IsInAGuild()) {
+			const char *gn = guild_mgr.GetGuildName(BotEntry->GuildID());
+			if (gn && *gn) {
+				GuildName = "<";
+				GuildName += gn;
+				GuildName += ">";
+			}
+		}
+
+		WhoAllPlayerPart1* WAPP1 = (WhoAllPlayerPart1*)Buffer;
+		WAPP1->FormatMSGID = 5025; // 5025 %T1[%2 %3] %4 (%5) %6 %7 %8 %9
+		WAPP1->PIDMSGID = 0xFFFFFFFF;
+		strcpy(WAPP1->Name, BotEntry->GetCleanName());
+		Buffer += sizeof(WhoAllPlayerPart1) + strlen(WAPP1->Name);
+
+		WhoAllPlayerPart2* WAPP2 = (WhoAllPlayerPart2*)Buffer;
+		WAPP2->RankMSGID = 0xFFFFFFFF;
+		strcpy(WAPP2->Guild, GuildName.c_str());
+		Buffer += sizeof(WhoAllPlayerPart2) + strlen(WAPP2->Guild);
+
+		WhoAllPlayerPart3* WAPP3 = (WhoAllPlayerPart3*)Buffer;
+		WAPP3->Unknown80[0] = 0xFFFFFFFF;
+		WAPP3->Unknown80[1] = 0xFFFFFFFF;
+		WAPP3->ZoneMSGID = 0xFFFFFFFF;
+		WAPP3->Zone = 0;
+		WAPP3->Class_ = BotEntry->GetClass();
+		WAPP3->Level = BotEntry->GetLevel();
+		WAPP3->Race = BotEntry->GetRace();
+		WAPP3->Account[0] = 0;
+		Buffer += sizeof(WhoAllPlayerPart3);
+
+		WhoAllPlayerPart4* WAPP4 = (WhoAllPlayerPart4*)Buffer;
+		WAPP4->Unknown100 = 0;
+		Buffer += sizeof(WhoAllPlayerPart4);
 	}
 
 	c->QueuePacket(outapp);
