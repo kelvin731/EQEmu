@@ -26,6 +26,7 @@
 #include "zone/water_map.h"
 #include "zone/zone.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <deque>
 #include <map>
@@ -463,7 +464,10 @@ public:
 		}
 
 		//If x seconds have passed without sending an update.
-		if (current_time - m_last_sent_time >= 1.5) {
+		const double update_interval = mob->GetIsBoat()
+			? std::max(0.03, static_cast<double>(RuleR(Pathing, BoatPositionUpdateInterval)))
+			: 1.5;
+		if (current_time - m_last_sent_time >= update_interval) {
 			m_last_sent_speed = current_speed;
 			m_last_sent_time  = current_time;
 			mob_movement_manager->SendCommandToClients(mob, 0.0, 0.0, 0.0, 0.0, current_speed, ClientRangeCloseMedium);

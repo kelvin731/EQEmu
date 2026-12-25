@@ -411,6 +411,7 @@ RULE_BOOL(Pathing, Fear, true, "Enable pathing for fear")
 RULE_REAL(Pathing, NavmeshStepSize, 100.0f, "Step size for the movement manager")
 RULE_REAL(Pathing, ShortMovementUpdateRange, 130.0f, "Range for short movement updates")
 RULE_INT(Pathing, MaxNavmeshNodes, 4092, "Maximum navmesh nodes in a traversable path")
+RULE_REAL(Pathing, BoatPositionUpdateInterval, 1.5f, "Seconds between position updates sent to clients for a moving boat (minimum 0.03, about every zone process cycle)")
 RULE_CATEGORY_END()
 
 RULE_CATEGORY(Watermap)
